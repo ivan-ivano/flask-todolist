@@ -10,7 +10,7 @@ pipeline {
     triggers { pollSCM('H/2 * * * *') }
 
     parameters {
-        booleanParam(name: 'PUBLISH_TO_HUB', defaultValue: false, description: 'Publish the tested image to ivanoivan/flask-todolist on Docker Hub')
+        booleanParam(name: 'PUBLISH_TO_HUB', defaultValue: false, description: 'Require Docker Hub publication even if the Jenkins credential has not been configured')
     }
 
     environment {
@@ -25,7 +25,19 @@ pipeline {
                 checkout scm
                 script {
                     env.REVISION = bat(script: '@git rev-parse HEAD', returnStdout: true).trim()
-                    env.COURSE_IMAGE = (params.PUBLISH_TO_HUB ? env.HUB_REPOSITORY : 'course21-todolist') + ':' + env.REVISION.take(12)
+                    def hubConfigured = false
+                    try {
+                        withCredentials([usernamePassword(credentialsId: 'course21-dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
+                            hubConfigured = true
+                        }
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException ignored) {
+                        if (params.PUBLISH_TO_HUB) {
+                            error('The Jenkins credential course21-dockerhub is required for Docker Hub publication.')
+                        }
+                        echo 'Docker Hub credential pending. Deploying a local image on this run.'
+                    }
+                    env.PUBLISH_TO_HUB_ENABLED = hubConfigured.toString()
+                    env.COURSE_IMAGE = (hubConfigured ? env.HUB_REPOSITORY : 'course21-todolist') + ':' + env.REVISION.take(12)
                 }
                 echo "Git revision: ${env.REVISION}"
             }
@@ -50,11 +62,11 @@ docker run --rm --network course21-quality --mount "type=bind,source=%WORKSPACE%
         }
 
         stage('Publish to Docker Hub') {
-            when { expression { params.PUBLISH_TO_HUB } }
+            when { expression { env.PUBLISH_TO_HUB_ENABLED == 'true' } }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'course21-dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
                     powershell '''
-$registryConfig = Join-Path $env:WORKSPACE '.jenkins-docker-config'
+$registryConfig = Join-Path $env:WORKSPACE_TMP 'course21-docker-config'
 New-Item -ItemType Directory -Force -Path $registryConfig | Out-Null
 $env:DOCKER_CONFIG = $registryConfig
 try {
