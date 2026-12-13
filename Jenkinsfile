@@ -27,12 +27,12 @@ pipeline {
                     env.REVISION = bat(script: '@git rev-parse HEAD', returnStdout: true).trim()
                     def hubConfigured = false
                     try {
-                        withCredentials([usernamePassword(credentialsId: 'course21-dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
+                        withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
                             hubConfigured = true
                         }
                     } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException ignored) {
                         if (params.PUBLISH_TO_HUB) {
-                            error('The Jenkins credential course21-dockerhub is required for Docker Hub publication.')
+                            error('The Jenkins credential dockerhub is required for Docker Hub publication.')
                         }
                         echo 'Docker Hub credential pending. Deploying a local image on this run.'
                     }
@@ -64,7 +64,7 @@ docker run --rm --network course21-quality --mount "type=bind,source=%WORKSPACE%
         stage('Publish to Docker Hub') {
             when { expression { env.PUBLISH_TO_HUB_ENABLED == 'true' } }
             steps {
-                withCredentials([usernamePassword(credentialsId: 'course21-dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
                     powershell '''
 $registryConfig = Join-Path $env:WORKSPACE_TMP 'course21-docker-config'
 New-Item -ItemType Directory -Force -Path $registryConfig | Out-Null
