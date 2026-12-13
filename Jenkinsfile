@@ -9,10 +9,6 @@ pipeline {
 
     triggers { pollSCM('H/2 * * * *') }
 
-    parameters {
-        booleanParam(name: 'PUBLISH_TO_HUB', defaultValue: false, description: 'Require Docker Hub publication even if the Jenkins credential has not been configured')
-    }
-
     environment {
         HUB_REPOSITORY = 'ivanoivan/flask-todolist'
         COMPOSE_FILE = 'compose.ci.yaml'
@@ -25,19 +21,7 @@ pipeline {
                 checkout scm
                 script {
                     env.REVISION = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
-                    def hubConfigured = false
-                    try {
-                        withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
-                            hubConfigured = true
-                        }
-                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException ignored) {
-                        if (params.PUBLISH_TO_HUB) {
-                            error('The Jenkins credential dockerhub is required for Docker Hub publication.')
-                        }
-                        echo 'Docker Hub credential pending. Deploying a local image on this run.'
-                    }
-                    env.PUBLISH_TO_HUB_ENABLED = hubConfigured.toString()
-                    env.COURSE_IMAGE = (hubConfigured ? env.HUB_REPOSITORY : 'course21-todolist') + ':' + env.REVISION.take(12)
+                    env.COURSE_IMAGE = env.HUB_REPOSITORY + ':' + env.REVISION.take(12)
                 }
                 echo "Git revision: ${env.REVISION}"
             }
@@ -70,7 +54,6 @@ pipeline {
         }
 
         stage('Publish to Docker Hub') {
-            when { expression { env.PUBLISH_TO_HUB_ENABLED == 'true' } }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
                     sh '''
