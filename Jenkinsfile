@@ -77,36 +77,20 @@ if ($hubToken -cne $env:HUB_TOKEN) {
 
 $registryConfig = Join-Path $env:WORKSPACE_TMP ('course21-docker-config-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $registryConfig | Out-Null
-$env:DOCKER_CONFIG = $registryConfig
-$login = New-Object System.Diagnostics.Process
 $loginSucceeded = $false
 try {
-    $dockerExecutable = Get-Command docker.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
-    $login.StartInfo.FileName = $dockerExecutable.Path
-    $login.StartInfo.Arguments = "login --username $hubUser --password-stdin"
-    $login.StartInfo.UseShellExecute = $false
-    $login.StartInfo.CreateNoWindow = $true
-    $login.StartInfo.RedirectStandardInput = $true
-    [void]$login.Start()
-    try {
-        $tokenBytes = [System.Text.Encoding]::UTF8.GetBytes($hubToken)
-        $login.StandardInput.BaseStream.Write($tokenBytes, 0, $tokenBytes.Length)
-    } finally {
-        $login.StandardInput.Close()
-    }
-    $login.WaitForExit()
-    if ($login.ExitCode -ne 0) { throw 'Docker Hub rejected the token stored in Jenkins credential dockerhub.' }
+    $hubToken | docker --config $registryConfig login --username $hubUser --password-stdin
+    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub rejected the token stored in Jenkins credential dockerhub.' }
     $loginSucceeded = $true
-    docker push $env:COURSE_IMAGE
+    docker --config $registryConfig push $env:COURSE_IMAGE
     if ($LASTEXITCODE -ne 0) { throw 'Docker Hub push failed' }
-    docker pull $env:COURSE_IMAGE
+    docker --config $registryConfig pull $env:COURSE_IMAGE
     if ($LASTEXITCODE -ne 0) { throw 'Docker Hub pull failed' }
 } finally {
-    if ($loginSucceeded) { docker logout | Out-Null }
-    $login.Dispose()
+    if ($loginSucceeded) { docker --config $registryConfig logout | Out-Null }
     $configFile = Join-Path $registryConfig 'config.json'
-    if (Test-Path -LiteralPath $configFile) { Remove-Item -LiteralPath $configFile }
-    Remove-Item -LiteralPath $registryConfig
+    if (Test-Path -LiteralPath $configFile) { Remove-Item -LiteralPath $configFile -Force }
+    if (Test-Path -LiteralPath $registryConfig) { Remove-Item -LiteralPath $registryConfig -Force }
 }
 '''
                 }
