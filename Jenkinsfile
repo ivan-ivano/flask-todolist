@@ -67,7 +67,7 @@ docker run --rm --network course21-quality --mount "type=bind,source=%WORKSPACE%
                 withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
                     powershell '''
 $hubUser = ([string]$env:HUB_USER).Trim()
-$hubToken = ([string]$env:HUB_TOKEN).Trim()
+$hubToken = ([string]$env:HUB_TOKEN).Trim().Trim([char]0xFEFF).Trim()
 $repoOwner = $env:HUB_REPOSITORY.Split('/')[0]
 if ($hubUser -cne $repoOwner) { throw 'The Docker Hub credential username does not match the image repository owner.' }
 if ([string]::IsNullOrWhiteSpace($hubToken)) { throw 'The Jenkins credential dockerhub contains an empty token.' }
@@ -81,7 +81,8 @@ $env:DOCKER_CONFIG = $registryConfig
 $login = New-Object System.Diagnostics.Process
 $loginSucceeded = $false
 try {
-    $login.StartInfo.FileName = (Get-Command docker -CommandType Application).Source
+    $dockerExecutable = Get-Command docker.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $login.StartInfo.FileName = $dockerExecutable.Path
     $login.StartInfo.Arguments = "login --username $hubUser --password-stdin"
     $login.StartInfo.UseShellExecute = $false
     $login.StartInfo.CreateNoWindow = $true
