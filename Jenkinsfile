@@ -81,7 +81,8 @@ try {
                 powershell '''
 $container = (docker compose -f $env:COMPOSE_FILE ps -q todolist).Trim()
 if (-not $container) { throw 'Application container is missing' }
-$revision = (docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' $container).Trim()
+$labels = docker inspect --format '{{json .Config.Labels}}' $container | ConvertFrom-Json
+$revision = $labels.'org.opencontainers.image.revision'
 if ($revision -ne $env:REVISION) { throw "Unexpected revision: $revision" }
 for ($attempt = 0; $attempt -lt 15; $attempt++) {
     try {
