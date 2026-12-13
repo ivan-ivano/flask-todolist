@@ -16,7 +16,7 @@ pipeline {
     environment {
         HUB_REPOSITORY = 'ivanoivan/flask-todolist'
         COMPOSE_FILE = 'compose.ci.yaml'
-        COURSE_FLASK_SECRET_KEY = credentials('course21-flask-secret')
+        COURSE_FLASK_SECRET_KEY = credentials('flask-secret')
     }
 
     stages {
@@ -49,7 +49,7 @@ pipeline {
 
         stage('SonarQube Quality Gate') {
             steps {
-                withCredentials([string(credentialsId: 'course21-sonar-token', variable: 'SONAR_TOKEN')]) {
+                withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
                     bat '''@echo off
 docker run --rm --network course21-quality --mount "type=bind,source=%WORKSPACE%,target=/usr/src,readonly" -e SONAR_HOST_URL=http://sonarqube:9000 -e SONAR_TOKEN sonarsource/sonar-scanner-cli:latest -Dsonar.working.directory=/tmp/course21-scanner -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=180 -Dsonar.projectVersion=%REVISION%
 '''

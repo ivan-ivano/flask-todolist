@@ -15,8 +15,8 @@ Jenkins читає `Jenkinsfile` із `main` і після першого усп
 
 | Ідентифікатор у Jenkins | Тип і призначення |
 | --- | --- |
-| `course21-flask-secret` | Secret text, ключ сесій Flask |
-| `course21-sonar-token` | Secret text, токен аналізу проєкту SonarQube |
+| `flask-secret` | Secret text, ключ сесій Flask |
+| `sonar-token` | Secret text, токен аналізу проєкту SonarQube |
 | `dockerhub` | Username with password, обліковий запис Docker Hub і токен з правом читання та запису |
 
 Після тестів Jenkins чекає рішення SonarQube Quality Gate, збирає образ із тегом за Git-комітом і розгортає його. Коли в Jenkins є `dockerhub`, кожна успішно перевірена зміна автоматично публікується в Docker Hub, після чого Jenkins завантажує образ за тегом. До підключення облікових даних працює локальне розгортання. Параметр `PUBLISH_TO_HUB` під час ручного запуску вимагає публікації й зупиняє запуск, якщо дані доступу відсутні. Перевірка після розгортання зіставляє Git-коміт із міткою запущеного контейнера й перевіряє HTTP-відповідь через NGINX.
