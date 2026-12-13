@@ -1,0 +1,33 @@
+name: course21
+
+services:
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: dev
+    environment:
+      PYTEST_XDIST_AUTO_NUM_WORKERS: '2'
+    command: ["uv", "run", "--frozen", "pytest", "-q"]
+
+  todolist:
+    image: ${COURSE_IMAGE:-course21-todolist:local}
+    environment:
+      APP_CONFIG: production
+      SECRET_KEY: ${COURSE_FLASK_SECRET_KEY:?Set COURSE_FLASK_SECRET_KEY}
+      DATABASE_URL: sqlite:////data/todolist.db
+    volumes:
+      - todolist_data:/data
+    command: ["sh", "-ec", "uv run --frozen --no-dev flask --app todolist db upgrade && exec uv run --frozen --no-dev gunicorn todolist:app -w 2 -b :8000"]
+
+  nginx:
+    image: nginx:stable-alpine
+    ports:
+      - '127.0.0.1:8081:80'
+    volumes:
+      - ./nginx-course.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - todolist
+
+volumes:
+  todolist_data:
