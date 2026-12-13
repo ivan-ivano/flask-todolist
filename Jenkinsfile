@@ -77,6 +77,8 @@ if ($hubToken -cne $env:HUB_TOKEN) {
 
 $registryConfig = Join-Path $env:WORKSPACE_TMP ('course21-docker-config-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $registryConfig | Out-Null
+$sha = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($hubToken))).Replace('-','').ToLowerInvariant().Substring(0,12)
+Write-Output "DIAG user=$hubUser len=$($hubToken.Length) sha12=$sha cfg=$registryConfig"
 $loginSucceeded = $false
 try {
     $hubToken | docker --config $registryConfig login --username $hubUser --password-stdin
