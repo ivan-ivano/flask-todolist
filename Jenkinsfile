@@ -66,18 +66,46 @@ docker run --rm --network course21-quality --mount "type=bind,source=%WORKSPACE%
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
                     powershell '''
-$registryConfig = Join-Path $env:WORKSPACE_TMP 'course21-docker-config'
+$hubUser = ([string]$env:HUB_USER).Trim()
+$hubToken = ([string]$env:HUB_TOKEN).Trim()
+$repoOwner = $env:HUB_REPOSITORY.Split('/')[0]
+if ($hubUser -cne $repoOwner) { throw 'The Docker Hub credential username does not match the image repository owner.' }
+if ([string]::IsNullOrWhiteSpace($hubToken)) { throw 'The Jenkins credential dockerhub contains an empty token.' }
+if ($hubToken -cne $env:HUB_TOKEN) {
+    Write-Output 'Removed surrounding whitespace from the Docker Hub token supplied by Jenkins.'
+}
+
+$registryConfig = Join-Path $env:WORKSPACE_TMP ('course21-docker-config-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $registryConfig | Out-Null
 $env:DOCKER_CONFIG = $registryConfig
+$login = New-Object System.Diagnostics.Process
+$loginSucceeded = $false
 try {
-    $env:HUB_TOKEN | docker login --username $env:HUB_USER --password-stdin
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub login failed' }
+    $login.StartInfo.FileName = (Get-Command docker -CommandType Application).Source
+    $login.StartInfo.Arguments = "login --username $hubUser --password-stdin"
+    $login.StartInfo.UseShellExecute = $false
+    $login.StartInfo.CreateNoWindow = $true
+    $login.StartInfo.RedirectStandardInput = $true
+    [void]$login.Start()
+    try {
+        $tokenBytes = [System.Text.Encoding]::UTF8.GetBytes($hubToken)
+        $login.StandardInput.BaseStream.Write($tokenBytes, 0, $tokenBytes.Length)
+    } finally {
+        $login.StandardInput.Close()
+    }
+    $login.WaitForExit()
+    if ($login.ExitCode -ne 0) { throw 'Docker Hub rejected the token stored in Jenkins credential dockerhub.' }
+    $loginSucceeded = $true
     docker push $env:COURSE_IMAGE
     if ($LASTEXITCODE -ne 0) { throw 'Docker Hub push failed' }
     docker pull $env:COURSE_IMAGE
     if ($LASTEXITCODE -ne 0) { throw 'Docker Hub pull failed' }
 } finally {
-    docker logout | Out-Null
+    if ($loginSucceeded) { docker logout | Out-Null }
+    $login.Dispose()
+    $configFile = Join-Path $registryConfig 'config.json'
+    if (Test-Path -LiteralPath $configFile) { Remove-Item -LiteralPath $configFile }
+    Remove-Item -LiteralPath $registryConfig
 }
 '''
                 }
