@@ -24,7 +24,7 @@ pipeline {
             steps {
                 checkout scm
                 script {
-                    env.REVISION = bat(script: '@git rev-parse HEAD', returnStdout: true).trim()
+                    env.REVISION = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
                     def hubConfigured = false
                     try {
                         withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
@@ -44,86 +44,84 @@ pipeline {
         }
 
         stage('Tests') {
-            steps { bat 'docker compose -f %COMPOSE_FILE% --profile test run --build --rm tests' }
+            steps { sh 'docker compose -f "$COMPOSE_FILE" --profile test run --build --rm tests' }
         }
 
         stage('SonarQube Quality Gate') {
             steps {
                 withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
-                    bat '''@echo off
-docker run --rm --network course21-quality --mount "type=bind,source=%WORKSPACE%,target=/usr/src,readonly" -e SONAR_HOST_URL=http://sonarqube:9000 -e SONAR_TOKEN sonarsource/sonar-scanner-cli:latest -Dsonar.working.directory=/tmp/course21-scanner -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=180 -Dsonar.projectVersion=%REVISION%
+                    sh '''
+                        docker run --rm --network course21-quality \
+                            --mount "type=bind,source=$WORKSPACE,target=/usr/src,readonly" \
+                            -e SONAR_HOST_URL=http://sonarqube:9000 -e SONAR_TOKEN \
+                            sonarsource/sonar-scanner-cli:latest \
+                            -Dsonar.working.directory=/tmp/course21-scanner \
+                            -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=180 \
+                            "-Dsonar.projectVersion=$REVISION"
 '''
                 }
             }
         }
 
         stage('Build Image') {
-            steps { bat 'docker build --target base --label org.opencontainers.image.revision=%REVISION% --tag %COURSE_IMAGE% .' }
+            steps {
+                sh 'docker build --target base --label "org.opencontainers.image.revision=$REVISION" --tag "$COURSE_IMAGE" .'
+            }
         }
 
         stage('Publish to Docker Hub') {
             when { expression { env.PUBLISH_TO_HUB_ENABLED == 'true' } }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
-                    powershell '''
-$hubUser = ([string]$env:HUB_USER).Trim()
-$hubToken = ([string]$env:HUB_TOKEN).Trim().Trim([char]0xFEFF).Trim()
-$repoOwner = $env:HUB_REPOSITORY.Split('/')[0]
-if ($hubUser -cne $repoOwner) { throw 'The Docker Hub credential username does not match the image repository owner.' }
-if ([string]::IsNullOrWhiteSpace($hubToken)) { throw 'The Jenkins credential dockerhub contains an empty token.' }
-if ($hubToken -cne $env:HUB_TOKEN) {
-    Write-Output 'Removed surrounding whitespace from the Docker Hub token supplied by Jenkins.'
-}
+                    sh '''
+                        set +x
+                        if [ "$HUB_USER" != "${HUB_REPOSITORY%%/*}" ] || [ -z "$HUB_TOKEN" ]; then
+                            echo 'Check the username and token in Jenkins credential dockerhub.' >&2
+                            exit 1
+                        fi
 
-$registryConfig = Join-Path $env:WORKSPACE_TMP ('course21-docker-config-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $registryConfig | Out-Null
-$sha = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($hubToken))).Replace('-','').ToLowerInvariant().Substring(0,12)
-Write-Output "DIAG user=$hubUser len=$($hubToken.Length) sha12=$sha cfg=$registryConfig"
-$loginSucceeded = $false
-try {
-    $hubToken | docker --config $registryConfig login --username $hubUser --password-stdin
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub rejected the token stored in Jenkins credential dockerhub.' }
-    $loginSucceeded = $true
-    docker --config $registryConfig push $env:COURSE_IMAGE
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub push failed' }
-    docker --config $registryConfig pull $env:COURSE_IMAGE
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Hub pull failed' }
-} finally {
-    if ($loginSucceeded) { docker --config $registryConfig logout | Out-Null }
-    $configFile = Join-Path $registryConfig 'config.json'
-    if (Test-Path -LiteralPath $configFile) { Remove-Item -LiteralPath $configFile -Force }
-    if (Test-Path -LiteralPath $registryConfig) { Remove-Item -LiteralPath $registryConfig -Force }
-}
+                        registry_config=$(mktemp -d)
+                        trap 'rm -rf -- "$registry_config"' EXIT
+                        printf '%s' "$HUB_TOKEN" |
+                            docker --config "$registry_config" login --username "$HUB_USER" --password-stdin
+                        docker --config "$registry_config" push "$COURSE_IMAGE"
+                        docker --config "$registry_config" pull "$COURSE_IMAGE"
 '''
                 }
             }
         }
 
         stage('Deploy via NGINX') {
-            steps { bat 'docker compose -f %COMPOSE_FILE% up -d --pull never todolist nginx' }
+            steps { sh 'docker compose -f "$COMPOSE_FILE" up -d --pull never todolist nginx' }
         }
 
         stage('Verify') {
             steps {
-                powershell '''
-$container = (docker compose -f $env:COMPOSE_FILE ps -q todolist).Trim()
-if (-not $container) { throw 'Application container is missing' }
-$labels = docker inspect --format '{{json .Config.Labels}}' $container | ConvertFrom-Json
-$revision = $labels.'org.opencontainers.image.revision'
-if ($revision -ne $env:REVISION) { throw "Unexpected revision: $revision" }
-for ($attempt = 0; $attempt -lt 15; $attempt++) {
-    try {
-        $response = Invoke-WebRequest 'http://127.0.0.1:8081/' -UseBasicParsing -TimeoutSec 4
-        if ($response.StatusCode -eq 200 -and $response.Content.Contains('<title>Flodolist</title>')) {
-            Write-Output "NGINX HTTP 200, deployed Git revision $revision"
-            exit 0
-        }
-    } catch {
-        if ($attempt -eq 14) { throw }
-    }
-    Start-Sleep -Seconds 2
-}
-throw 'Application did not pass the HTTP check'
+                sh '''
+                    set +x
+                    container=$(docker compose -f "$COMPOSE_FILE" ps -q todolist)
+                    if [ -z "$container" ]; then
+                        echo 'Application container is missing.' >&2
+                        exit 1
+                    fi
+                    revision=$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")
+                    if [ "$revision" != "$REVISION" ]; then
+                        echo "Unexpected revision: $revision" >&2
+                        exit 1
+                    fi
+                    for attempt in $(seq 15); do
+                        if page=$(curl --noproxy '*' --fail --silent --max-time 4 http://127.0.0.1:8081/); then
+                            case "$page" in
+                                *'<title>Flodolist</title>'*)
+                                    echo "NGINX responded successfully, deployed Git revision $revision"
+                                    exit 0
+                                    ;;
+                            esac
+                        fi
+                        sleep 2
+                    done
+                    echo 'Application did not pass the HTTP check.' >&2
+                    exit 1
 '''
             }
         }
